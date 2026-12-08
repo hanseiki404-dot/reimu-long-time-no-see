@@ -55,7 +55,7 @@ def _env_bool(name, default=False):
 AUTHORIZED_ADMIN_ID = 1502579398560317441
 
 # ---- KẺ PHẢN BỘI: Reimu khinh miệt, không nghe bất kỳ lệnh/bối cảnh nào ----
-TRAITOR_IDS = {1229799511681929226}
+TRAITOR_IDS = {0}
 TRAITOR_REPLY_CHANCE = _env_float("TRAITOR_REPLY_CHANCE", 0.25)   # xác suất Reimu buông câu (0.25 = 25%)
 TRAITOR_REPLIES = [
     "kẻ phản bội không đáng để ta nói chuyện",
