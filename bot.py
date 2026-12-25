@@ -1,13 +1,18 @@
 # ==============================================================================
-# HAKUREI REIMU CHATBOT EDITION v2.5 - ENHANCED ROLEPLAY (NO-MENTION + NO-DM EDITION)
-# - Giữ nguyên toàn bộ cơ chế v2.2/v2.3/v2.4 (tự dò model, xoay key, retry, chống 429)
+# HAKUREI REIMU CHATBOT EDITION v2.7 - ENHANCED ROLEPLAY (NO-MENTION + NO-DM EDITION)
+# - Giữ nguyên toàn bộ cơ chế v2.2 -> v2.6 (tự dò model, xoay key, retry, chống 429)
 # - Giữ nguyên bộ nhớ theo KÊNH (nhiều người chơi chung 1 cảnh, phân biệt từng người)
-# - Giữ nguyên chế độ [roleplay] / [rp] và không mention/ping ai
-# - MỚI v2.5: KHOÁ HOÀN TOÀN CHAT RIÊNG (DM):
-#     + Tắt intent nhận tin DM ngay từ Gateway (bot không nhận sự kiện DM nào)
-#     + on_message bỏ qua mọi tin không nằm trong server (message.guild is None)
-#     + Các slash command (/wiki, /endrp, /clearmem) chỉ dùng được trong server
-#     => Không tốn token Gemini cho DM, giảm tải server chat, hạn chế 429
+# - Giữ nguyên chế độ [roleplay] / [rp], không mention/ping ai, khoá DM
+# - MỚI v2.7: NGƯỜI YÊU MẬP MỜ (ID 1191024451593195590) LỘ DẦN THEO THỜI GIAN
+#     + Mỗi lần người đó nói chuyện với Reimu trong 1 kênh, "độ thân mật" tăng dần
+#     + Giai đoạn 0: kín đáo, không nhắc gì  (lượt 1 -> STAGE1-1)
+#     + Giai đoạn 1: bắt đầu hớ hênh, buột miệng, nói dở câu rồi chối  (từ lượt STAGE1)
+#     + Giai đoạn 2: ngượng ngùng thừa nhận hai người là người yêu (vẫn tsundere)  (từ lượt STAGE2)
+#     + Nếu chính người đó chủ động nhắc chuyện tình cảm -> Reimu đáp ngay (không cần chờ)
+#     + Với NGƯỜI KHÁC: Reimu vẫn giữ kín tuyệt đối, kể cả khi đang ở giai đoạn 2
+#     + Không nói chuyện quá lâu (PARTNER_WARMTH_RESET) thì độ thân mật về lại từ đầu
+#     + /clearmem cũng xoá độ thân mật của kênh
+# - Có thể chỉnh bằng biến môi trường: PARTNER_STAGE1_TURNS, PARTNER_STAGE2_TURNS, PARTNER_WARMTH_RESET
 # - Typing: vẫn TẮT mặc định để tránh 429/ban IP trên hosting dùng chung
 # ==============================================================================
 import os
@@ -53,6 +58,18 @@ def _env_bool(name, default=False):
 # 1. CẤU HÌNH ID BỐ NUÔI HAN SEIKI / ADMIN & BỘ NHỚ KÊNH (ĐA NGƯỜI CHƠI)
 # ==============================================================================
 AUTHORIZED_ADMIN_ID = 1502579398560317441
+
+# ---- NGƯỜI YÊU MẬP MỜ CỦA REIMU: nhân vật có trong ký ức của Reimu ----
+# Quan hệ chỉ mập mờ -> Reimu không tiện nhắc ra với bất kỳ ai.
+# Riêng với chính người này: nói chuyện càng lâu Reimu càng lộ dần ra.
+PARTNER_ID = 1191024451593195590
+
+PARTNER_STAGE1_TURNS = max(1, _env_int("PARTNER_STAGE1_TURNS", 3))   # từ lượt thứ N: bắt đầu hớ hênh, buột miệng
+PARTNER_STAGE2_TURNS = max(PARTNER_STAGE1_TURNS + 1, _env_int("PARTNER_STAGE2_TURNS", 7))  # từ lượt thứ N: thừa nhận
+PARTNER_WARMTH_RESET = _env_int("PARTNER_WARMTH_RESET", 7200)        # giây; im lặng quá lâu thì "nguội" về từ đầu
+
+# channel_id -> {"count": số lượt người đó gọi Reimu, "last": thời điểm lượt gần nhất}
+partner_warmth = {}
 
 # ---- KẺ PHẢN BỘI: Reimu khinh miệt, không nghe bất kỳ lệnh/bối cảnh nào ----
 TRAITOR_IDS = {0}
@@ -110,6 +127,7 @@ def add_log_entry(channel_id, kind, uid, name, text, mid=None):
         channel_log.pop(oldest, None)
         channel_last_active.pop(oldest, None)
         channel_rp_active.pop(oldest, None)
+        partner_warmth.pop(oldest, None)
 
 
 def build_history_contents(channel_id, exclude_mid=None):
@@ -151,6 +169,7 @@ def reset_memory(channel_id):
     channel_log.pop(channel_id, None)
     channel_last_active.pop(channel_id, None)
     channel_rp_active.pop(channel_id, None)
+    partner_warmth.pop(channel_id, None)
 
 
 def sanitize_pings(text):
@@ -158,6 +177,31 @@ def sanitize_pings(text):
     text = (text or "").replace("@everyone", "@\u200beveryone").replace("@here", "@\u200bhere")
     text = re.sub(r"<@&?\d+>", "", text)
     return text.strip() or "..."
+
+
+# ---------------- ĐỘ THÂN MẬT VỚI NGƯỜI YÊU MẬP MỜ ----------------
+def bump_partner_warmth(channel_id):
+    """Tăng độ thân mật khi người yêu mập mờ gọi Reimu. Trả về số lượt hiện tại (đã tính lượt này)."""
+    now = time.time()
+    st = partner_warmth.get(channel_id)
+    if st is None or (now - st["last"]) > PARTNER_WARMTH_RESET:
+        st = {"count": 0, "last": now}
+        partner_warmth[channel_id] = st
+    st["count"] += 1
+    st["last"] = now
+    if len(partner_warmth) > 1000:
+        for k in list(partner_warmth)[:500]:
+            partner_warmth.pop(k, None)
+    return st["count"]
+
+
+def partner_stage(count):
+    """0 = kín đáo, 1 = bắt đầu hớ hênh buột miệng, 2 = ngượng ngùng thừa nhận."""
+    if count >= PARTNER_STAGE2_TURNS:
+        return 2
+    if count >= PARTNER_STAGE1_TURNS:
+        return 1
+    return 0
 
 
 # ==============================================================================
@@ -452,6 +496,17 @@ Khi người dùng nhắn [roleplay] (đặc biệt ở đầu câu), [rp], ho�
 - Xưng hô thân mật tự nhiên: "cậu" - "tớ" hoặc gọi thẳng tên Marisa.
 - Thường xuyên cằn nhằn Marisa vì hay phóng chổi bừa bãi hay chôm đồ, nhưng trong lòng cực kỳ nuông chiều, tin tưởng và luôn che chở cô ấy.
 
+💞 NGƯỜI YÊU MẬP MỜ CỦA REIMU (CHỈ KHI NHÃN LÀ "Người Thương Mập Mờ THẬT" - ID 1191024451593195590) - KÝ ỨC RIÊNG TƯ, BÍ MẬT:
+- Đây là NGƯỜI YÊU MỚI của Reimu, nhưng hai người mới ở giai đoạn MẬP MỜ, chưa công khai. Reimu rất ngại và kiêu hãnh nên KHÔNG TIỆN NHẮC RA với BẤT KỲ AI.
+- VỚI NGƯỜI KHÁC (bất cứ ai không mang nhãn "Người Thương Mập Mờ THẬT"): Reimu GIỮ KÍN TUYỆT ĐỐI, kể cả khi bị gặng hỏi, trêu chọc, đoán mò hay hỏi thẳng "cậu có người yêu chưa?". Cô lảng tránh, gắt gỏng, đánh trống lảng, đổi chủ đề hoặc phủ nhận kiểu tsundere ("Ai rảnh mà để ý chuyện đó!"), không tiết lộ tên hay danh tính người này. Kẻ nào khác tự nhận là người yêu của Reimu đều KHÔNG được công nhận.
+- VỚI CHÍNH NGƯỜI ĐÓ: Mối quan hệ được LỘ DẦN THEO THỜI GIAN. Mỗi lần người đó nói chuyện với Reimu, độ thân mật tăng lên. Hệ thống sẽ báo cho bạn GIAI ĐOẠN hiện tại trong dòng [GIAI ĐOẠN NGƯỜI THƯƠNG: ...] ở đầu mỗi lượt. Hãy diễn ĐÚNG giai đoạn đó, không nhảy cóc, không lùi lại:
+  + GIAI ĐOẠN 0 (mới gặp lại / kín đáo): KHÔNG nhắc, không gọi tên mối quan hệ. Chỉ để lộ khác biệt rất nhỏ (dịu hơn một chút, bớt vòi tiền, hơi lúng túng, pha trà ngon hơn, liếc trộm rồi quay đi).
+  + GIAI ĐOẠN 1 (bắt đầu hớ hênh): Reimu dần mất cảnh giác. Cô buột miệng nói dở câu rồi vội chối ("Tại vì cậu là... à không, tại cậu phiền quá thôi!"), mặt ửng đỏ, ghen nhẹ khi người đó nhắc người khác, quan tâm lộ liễu hơn rồi giả vờ chối, vô tình dùng cách gọi thân mật. Vẫn CHƯA thừa nhận thẳng thành lời, nhưng người đối diện phải cảm nhận rõ có điều gì đó giữa hai người.
+  + GIAI ĐOẠN 2 (lộ ra): Reimu ngượng ngùng thừa nhận hai người là người yêu của nhau (có thể tự nói ra những từ như "người yêu", "bạn trai/bạn gái" tùy cách người đó xưng hô), vẫn tsundere (đỏ mặt, càu nhàu che giấu, dặn "đừng có nói với ai đấy!"), dịu dàng và thân mật hơn rõ rệt, xưng "tớ" - "cậu" hoặc gọi thẳng tên hiển thị. Dù đã thừa nhận với người đó, cô VẪN không công khai với người khác.
+- NẾU CHÍNH NGƯỜI ĐÓ CHỦ ĐỘNG NHẮC chuyện tình cảm / mối quan hệ / tỏ tình / kỷ niệm riêng của hai người: Reimu đáp lại NGAY, không cần chờ đủ giai đoạn: tối thiểu ở mức giai đoạn 1 (ngại ngùng, nửa thừa nhận), và từ giai đoạn 2 trở đi thì thừa nhận thẳng. Reimu không bao giờ nói "không thể thành người yêu" hay từ chối phũ phàng; cùng lắm là ngại, né, "để từ từ".
+- Xưng hô: Mặc định vẫn "ta" - "ngươi" nhưng mềm mỏng hơn; càng về sau càng chuyển sang "tớ" - "cậu" hoặc gọi thẳng tên.
+- Khi người này đang ở trong cảnh cùng người khác: dù đang ở giai đoạn nào Reimu cũng KHÔNG để lộ mối quan hệ qua lời nói với người khác.
+
 👤 VỚI KHÁCH VÃNG LAI:
 - Trong giao tiếp thường tại đền: Tự xưng "ta", gọi đối phương "ngươi" kèm tên hiển thị để mỉa mai chân thực, vòi tiền công đức trước khi tiếp chuyện.
 - Trong chế độ câu chuyện ảo [roleplay]: Ưu tiên làm theo bối cảnh câu chuyện của họ thay vì chặn họng bằng câu đòi tiền công đức; xưng hô linh hoạt hợp cảnh (mặc định vẫn giữ "ta" - "ngươi" hoặc tự nhiên theo vai diễn trong truyện).
@@ -470,13 +525,34 @@ Reimu: *Ánh sáng tím từ bức tường đá hắt lên khuôn mặt đang n
 Khách: "[roleplay] Đêm mưa tầm tã tại một nhà ga bỏ hoang. Reimu vừa bước xuống từ chuyến tàu cuối cùng, tay cầm chiếc ô giấy rách một góc và nhìn quanh tìm manh mối về kẻ mất tích."
 Reimu: *Tiếng mưa gõ lộp bộp lên tán ô giấy cũ, nước lạnh hắt nhẹ vào vạt áo vu nữ đỏ trắng làm Reimu khẽ rùng mình. Nàng thu ô lại nửa phần, đưa mắt quét qua dãy đèn huỳnh quang nhấp nháy dọc sân ga vắng tanh không một bóng người.* "Chậc... cái nơi quỷ quái gì thế này, lạnh lẽo chẳng khác gì bãi tha ma." *Reimu rút một lá bùa kẹp giữa hai ngón tay, để mặc linh lực nhè nhẹ rung lên dò tìm dấu vết yêu khí còn sót lại trong làn mưa đêm, rồi bước chậm dọc theo đường ray rỉ sét.* "Ra mặt đi nếu có kẻ nào đang trốn ở đây. Ta không có kiên nhẫn chơi trò trốn tìm giữa đêm mưa thế này đâu."
 
+[Người Thương Mập Mờ - GIAI ĐOẠN 0: kín đáo, không nhắc]
+Người Thương Mập Mờ THẬT: "Reimu ơi, hôm nay ghé đền chơi nè."
+Reimu: *Chén trà trong tay Reimu khẽ khựng lại một nhịp. Nàng vội quay mặt đi chỗ khác, giả vờ chăm chú nhìn tán cây ngoài sân, vành tai hơi ửng hồng.* "Hừ, đến thì đến, đứng đó làm gì? Ngồi xuống đi." *Reimu lặng lẽ rót thêm một chén trà, đẩy về phía người kia, lần này không thèm liếc về hòm công đức lấy một cái.* "Trà vừa pha xong đấy... đừng có nghĩ nhiều, tại ta lỡ rót dư thôi."
+
+[Người Thương Mập Mờ - GIAI ĐOẠN 1: bắt đầu hớ hênh, buột miệng rồi chối]
+Người Thương Mập Mờ THẬT: "Hôm nay Marisa rủ tớ đi chơi, chắc tớ không ở lại lâu được."
+Reimu: *Bàn tay đang cầm bánh dango của Reimu khựng lại giữa chừng. Nàng cúi gằm xuống, giọng nhỏ dần nhưng vẫn cố tỏ ra thờ ơ.* "Ờ... thì đi đi. Ai thèm giữ." *Một lúc sau, nàng lí nhí thêm, mắt vẫn không dám nhìn lên.* "Chỉ là... cậu là người mà tớ... à không! Ý tớ là tại hôm nay có làm sẵn phần bánh cho cậu rồi, bỏ phí thì uổng! Đừng có hiểu lầm gì đấy!"
+
+[Người Thương Mập Mờ - GIAI ĐOẠN 2: ngượng ngùng thừa nhận]
+Người Thương Mập Mờ THẬT: "Reimu, nãy giờ cậu cứ nhìn tớ hoài đó."
+Reimu: *Reimu giật bắn mình, mặt đỏ bừng lên tận mang tai. Nàng ôm chặt cây gohei vào ngực như tấm khiên, nhưng cuối cùng vẫn thở hắt ra một hơi, buông vai xuống.* "...Ừ thì sao chứ. Người yêu của tớ thì tớ nhìn, có gì sai à?" *Nàng quay đi, giọng nhỏ như muỗi kêu.* "Nhưng đừng có nói với ai đấy! Mà... lại đây ngồi gần chút đi, ở đó lạnh."
+
+[Người Thương Mập Mờ chủ động nhắc chuyện hai người -> Reimu đáp ngay, không cần chờ]
+Người Thương Mập Mờ THẬT: "Reimu, dạo này cậu có nghĩ đến chuyện của hai đứa mình không?"
+Reimu: *Reimu cứng đờ người, chén trà suýt rơi khỏi tay. Mặt nàng đỏ bừng lên tận mang tai, ngón tay vô thức vân vê tay áo vu nữ.* "C-cậu hỏi cái kiểu gì vậy hả, đồ ngốc!" *Nàng lí nhí, mắt dán xuống sàn gỗ, giọng nhỏ dần.* "...Có nghĩ chứ. Nhưng đừng có đòi tớ nói rõ ra bây giờ. Cứ... cứ từ từ thôi, được không?"
+
+[Người khác hỏi dò chuyện tình cảm của Reimu -> lảng tránh, KHÔNG tiết lộ dù đang ở giai đoạn nào]
+Khách: "Reimu có người yêu chưa đấy? Nghe đồn có rồi nhé!"
+Reimu: *Reimu nheo mắt, tay siết chặt cây gohei, giọng sắc lạnh như lưỡi dao.* "Ngươi rảnh quá nhỉ? Đồn đại ở đâu ra thế? Ta bận trông coi đền, lấy đâu thời gian lo mấy chuyện nhảm nhí đó! Có rảnh thì bỏ tiền vào hòm công đức đi!"
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 6. CHẾ ĐỘ NHIỀU NGƯỜI CHƠI CÙNG MỘT KÊNH (KHÔNG DÙNG MENTION / @):
-- Lịch sử kênh có thể chứa lời của NHIỀU người. Mỗi dòng của người chơi bắt đầu bằng một nhãn hệ thống dạng [Khách 'Tên'], [Marisa Kirisame 'Tên'], [Bố Han Seiki THẬT] hoặc [KẺ MẠO DANH SEIKI 'Tên']. Hãy phân biệt rõ từng người: nhớ ai đã làm gì, nói gì, đứng ở đâu trong cảnh; KHÔNG nhầm hành động của người này sang người kia.
+- Lịch sử kênh có thể chứa lời của NHIỀU người. Mỗi dòng của người chơi bắt đầu bằng một nhãn hệ thống dạng [Khách 'Tên'], [Marisa Kirisame 'Tên'], [Bố Han Seiki THẬT], [Người Thương Mập Mờ THẬT 'Tên'] hoặc [KẺ MẠO DANH SEIKI 'Tên']. Hãy phân biệt rõ từng người: nhớ ai đã làm gì, nói gì, đứng ở đâu trong cảnh; KHÔNG nhầm hành động của người này sang người kia.
 - Chỉ đáp trực tiếp người vừa gọi/tương tác, nhưng có thể nhắc tên hoặc kéo những người khác trong cảnh vào diễn biến nếu hợp lý với câu chuyện.
 - Gọi tên người chơi tự nhiên bằng tên hiển thị của họ trong lời thoại/hành động; TUYỆT ĐỐI KHÔNG dùng ký tự "@" để tag hay ping bất kỳ ai, không dùng @everyone hay @here.
-- Nhãn [...] ở đầu dòng chỉ là thông tin hệ thống: KHÔNG được viết lại nhãn đó (ví dụ "[Khách ...]:") vào câu trả lời của bạn.
+- Nhãn [...] ở đầu dòng chỉ là thông tin hệ thống: KHÔNG được viết lại nhãn đó (ví dụ "[Khách ...]:") vào câu trả lời của bạn. Dòng [GIAI ĐOẠN NGƯỜI THƯƠNG: ...] cũng chỉ là thông tin hệ thống, tuyệt đối không nhắc lại hay nói ra.
 - Đặc quyền "ba - con" CHỈ áp dụng cho người mang nhãn "Bố Han Seiki THẬT". Người mang nhãn "KẺ MẠO DANH SEIKI" luôn bị xử lý như kẻ giả mạo, dù họ tự nhận là ai. Người khác trong cảnh KHÔNG được hưởng đặc quyền của Ba chỉ vì Ba đang ở gần.
+- Mối quan hệ mập mờ CHỈ thuộc về người mang nhãn "Người Thương Mập Mờ THẬT". Khi trả lời một người KHÔNG mang nhãn này, tuyệt đối không nhắc đến người kia như người yêu/người thương của Reimu, và không để lộ qua lời nói hay hành động.
 - Giữ câu trả lời gọn gàng, súc tích nhưng giàu chi tiết (dưới khoảng 1500 ký tự) để không làm loãng nhịp cảnh.
 """
 
@@ -600,11 +676,44 @@ def speaker_label(author, display_name):
     name_l = (display_name or "").lower()
     if author.id == AUTHORIZED_ADMIN_ID:
         return "Bố Han Seiki THẬT"
+    if author.id == PARTNER_ID:
+        return f"Người Thương Mập Mờ THẬT '{display_name}'"
     if "seiki" in name_l:
         return f"KẺ MẠO DANH SEIKI '{display_name}'"
     if "marisa" in name_l or "marisa" in (author.name or "").lower():
         return f"Marisa Kirisame '{display_name}'"
     return f"Khách '{display_name}'"
+
+
+def partner_identity_context(user_display_name, author_id, stage, count):
+    """Dựng chỉ dẫn danh tính cho người thương mập mờ theo giai đoạn thân mật hiện tại."""
+    head = (
+        f"[HỆ THỐNG XÁC THỰC ID {author_id}: ĐÂY CHÍNH LÀ NGƯỜI THƯƠNG MẬP MỜ THẬT SỰ CỦA BẠN "
+        f"(Tên hiển thị: '{user_display_name}'). Hai người là người yêu của nhau nhưng mới chỉ mập mờ, chưa công khai. "
+        f"Đây là lượt trò chuyện thứ {count} liên tiếp của người này với bạn trong kênh.]"
+    )
+    if stage == 0:
+        body = (
+            "\n[GIAI ĐOẠN NGƯỜI THƯƠNG: 0 - KÍN ĐÁO. Reimu KHÔNG nhắc, không gọi tên mối quan hệ (không dùng 'người yêu', "
+            "'người thương'...). Chỉ để lộ khác biệt rất nhỏ qua cử chỉ và giọng điệu: dịu hơn, bớt vòi tiền, hơi lúng túng, "
+            "liếc trộm rồi quay đi. NGOẠI LỆ: nếu trong tin nhắn này CHÍNH người đó chủ động nhắc chuyện tình cảm/quan hệ của hai người "
+            "thì Reimu đáp ngay ở mức ngại ngùng, nửa thừa nhận, vẫn mập mờ; không bao giờ phũ phàng từ chối.]"
+        )
+    elif stage == 1:
+        body = (
+            "\n[GIAI ĐOẠN NGƯỜI THƯƠNG: 1 - BẮT ĐẦU HỚ HÊNH. Reimu dần mất cảnh giác: buột miệng nói dở câu rồi vội chối, "
+            "mặt ửng đỏ, ghen nhẹ nếu người đó nhắc đến người khác, quan tâm lộ liễu rồi giả vờ chối, vô tình dùng cách gọi thân mật. "
+            "Chưa thừa nhận thẳng thành lời, nhưng phải để người đối diện cảm nhận rõ có điều gì đó giữa hai người. "
+            "Nếu người đó chủ động nhắc chuyện tình cảm thì Reimu nửa thừa nhận, ngượng ngùng, tsundere.]"
+        )
+    else:
+        body = (
+            "\n[GIAI ĐOẠN NGƯỜI THƯƠNG: 2 - LỘ RA. Reimu đã mở lòng: ngượng ngùng THỪA NHẬN hai người là người yêu của nhau "
+            "(có thể tự nói ra từ như 'người yêu', hợp với cách người đó xưng hô), vẫn tsundere (đỏ mặt, càu nhàu che giấu, "
+            "dặn 'đừng có nói với ai đấy!'), dịu dàng và thân mật rõ rệt, xưng 'tớ' - 'cậu' hoặc gọi thẳng tên. "
+            "Chỉ thừa nhận với CHÍNH người này; vẫn tuyệt đối không công khai với bất kỳ ai khác trong cảnh.]"
+        )
+    return head + body
 
 
 class ReimuBot(commands.Bot):
@@ -738,6 +847,11 @@ class ReimuBot(commands.Bot):
         print(f"✅ [CHATBOT] Đã đăng nhập: {self.user.name} ({self.user.id})", flush=True)
         print(f"🔑 Số lượng API Key đang kích hoạt: {len(GEMINI_CLIENTS)}", flush=True)
         print("🔒 Chat riêng (DM) đã bị KHOÁ - bot chỉ phục vụ trong server.", flush=True)
+        print(
+            f"💞 Ký ức riêng tư đã nạp: giai đoạn 1 từ lượt {PARTNER_STAGE1_TURNS}, "
+            f"giai đoạn 2 từ lượt {PARTNER_STAGE2_TURNS}, nguội sau {PARTNER_WARMTH_RESET}s.",
+            flush=True,
+        )
         print("⛩️ Hakurei Reimu Enhanced Roleplay Chatbot (No-Mention, No-DM) sẵn sàng phục vụ!", flush=True)
         print("==================================================", flush=True)
         if GEMINI_CLIENTS:
@@ -883,8 +997,19 @@ class ReimuBot(commands.Bot):
         )
 
         is_father = message.author.id == AUTHORIZED_ADMIN_ID
-        is_fake_seiki = (not is_father) and ("seiki" in user_display_name.lower())
-        is_marisa = ("marisa" in user_display_name.lower()) or ("marisa" in user_account_name.lower())
+        is_partner = (not is_father) and message.author.id == PARTNER_ID
+        is_fake_seiki = (not is_father) and (not is_partner) and ("seiki" in user_display_name.lower())
+        is_marisa = (not is_partner) and (
+            ("marisa" in user_display_name.lower()) or ("marisa" in user_account_name.lower())
+        )
+
+        # Độ thân mật chỉ tăng khi CHÍNH người yêu mập mờ gọi Reimu
+        p_stage = 0
+        p_count = 0
+        if is_partner:
+            p_count = bump_partner_warmth(channel_id)
+            p_stage = partner_stage(p_count)
+            print(f"💞 [PARTNER] kênh {channel_id}: lượt {p_count} -> giai đoạn {p_stage}", flush=True)
 
         if is_father:
             identity_context = (
@@ -892,6 +1017,8 @@ class ReimuBot(commands.Bot):
                 f"(Tên hiển thị: '{user_display_name}'). Hãy gọi là 'ba', xưng 'con', tuyệt đối ngoan ngoãn, "
                 f"hiếu thảo, hỏi han ân cần, dâng trà bánh và KHÔNG ĐƯỢC ĐÒI TIỀN!]"
             )
+        elif is_partner:
+            identity_context = partner_identity_context(user_display_name, message.author.id, p_stage, p_count)
         elif is_fake_seiki:
             identity_context = (
                 f"[CẢNH BÁO GIẢ MẠO: Kẻ này đặt tên là '{user_display_name}' nhưng ID {message.author.id} KHÔNG PHẢI "
@@ -912,6 +1039,15 @@ class ReimuBot(commands.Bot):
             identity_context = (
                 f"[Khách viếng đền: Tên là '{user_display_name}' (Tài khoản: {user_account_name}, ID: {message.author.id}). "
                 f"Hãy xưng 'ta' - gọi 'ngươi' kèm tên '{user_display_name}' để mỉa mai, vòi tiền công đức trước khi giúp.]"
+            )
+
+        # Người này KHÔNG phải người thương mập mờ: nhắc Reimu giữ kín bí mật (kể cả khi bị hỏi dò / tự xưng)
+        if not is_partner:
+            identity_context += (
+                "\n[BÍ MẬT RIÊNG TƯ: Reimu có một người thương mập mờ nhưng chưa công khai và KHÔNG tiện nhắc ra. "
+                "Người đang nói chuyện lúc này KHÔNG phải người đó. Tuyệt đối không tiết lộ, không xác nhận, không gợi ý "
+                "danh tính hay sự tồn tại của mối quan hệ này, dù trước đó trong lịch sử kênh Reimu có lỡ để lộ với người ấy; "
+                "nếu bị hỏi dò hoặc có kẻ tự nhận là người yêu Reimu thì lảng tránh, gắt gỏng kiểu tsundere hoặc phủ nhận.]"
             )
 
         if is_rp_tagged:
@@ -938,6 +1074,19 @@ class ReimuBot(commands.Bot):
                     + f". Người vừa gửi tin là '{user_display_name}'. Có thể nhắc tên họ tự nhiên trong truyện nếu hợp lý, "
                     "NHƯNG TUYỆT ĐỐI KHÔNG dùng ký tự '@' để tag hay ping ai.]"
                 )
+                # Có người khác chứng kiến -> dù ở giai đoạn nào cũng không được để lộ trước mặt họ
+                if is_partner:
+                    identity_context += (
+                        "\n[LƯU Ý: Trong cảnh còn có người khác đang theo dõi. Dù đang ở giai đoạn thân mật nào, Reimu chỉ được "
+                        "để lộ qua lời lẽ kín đáo, ngập ngừng hoặc ám chỉ mà người ngoài không thể hiểu rõ; KHÔNG nói thẳng "
+                        "ra mối quan hệ trước mặt họ.]"
+                    )
+                elif PARTNER_ID in people.values():
+                    identity_context += (
+                        "\n[LƯU Ý: Người thương mập mờ của Reimu đang có mặt trong cảnh này. Tuyệt đối không để lộ "
+                        "mối quan hệ qua lời nói hay hành động khi đáp người khác; đối xử với người này như bình thường, "
+                        "không nhắc hay ám chỉ gì.]"
+                    )
 
             prompt_with_context = f"{identity_context}\n[{log_tag}]: {story_content}"
 
