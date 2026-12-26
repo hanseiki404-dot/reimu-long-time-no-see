@@ -1,9 +1,9 @@
 # ==============================================================================
-# HAKUREI REIMU CHATBOT EDITION v2.7 - ENHANCED ROLEPLAY (NO-MENTION + NO-DM EDITION)
+# HAKUREI REIMU CHATBOT EDITION v2.8 - ENHANCED ROLEPLAY (NO-MENTION + NO-DM EDITION)
 # - Giữ nguyên toàn bộ cơ chế v2.2 -> v2.6 (tự dò model, xoay key, retry, chống 429)
 # - Giữ nguyên bộ nhớ theo KÊNH (nhiều người chơi chung 1 cảnh, phân biệt từng người)
 # - Giữ nguyên chế độ [roleplay] / [rp], không mention/ping ai, khoá DM
-# - MỚI v2.7: NGƯỜI YÊU MẬP MỜ (ID 1191024451593195590) LỘ DẦN THEO THỜI GIAN
+# - v2.7: NGƯỜI YÊU MẬP MỜ (ID 1191024451593195590) LỘ DẦN THEO THỜI GIAN
 #     + Mỗi lần người đó nói chuyện với Reimu trong 1 kênh, "độ thân mật" tăng dần
 #     + Giai đoạn 0: kín đáo, không nhắc gì  (lượt 1 -> STAGE1-1)
 #     + Giai đoạn 1: bắt đầu hớ hênh, buột miệng, nói dở câu rồi chối  (từ lượt STAGE1)
@@ -12,6 +12,7 @@
 #     + Với NGƯỜI KHÁC: Reimu vẫn giữ kín tuyệt đối, kể cả khi đang ở giai đoạn 2
 #     + Không nói chuyện quá lâu (PARTNER_WARMTH_RESET) thì độ thân mật về lại từ đầu
 #     + /clearmem cũng xoá độ thân mật của kênh
+# - MỚI v2.8: BẠN NHẬU (ID 1312301224736854070), bợm nhậu nữ, hay nhậu cùng Suika
 # - Có thể chỉnh bằng biến môi trường: PARTNER_STAGE1_TURNS, PARTNER_STAGE2_TURNS, PARTNER_WARMTH_RESET
 # - Typing: vẫn TẮT mặc định để tránh 429/ban IP trên hosting dùng chung
 # ==============================================================================
@@ -63,6 +64,9 @@ AUTHORIZED_ADMIN_ID = 1502579398560317441
 # Quan hệ chỉ mập mờ -> Reimu không tiện nhắc ra với bất kỳ ai.
 # Riêng với chính người này: nói chuyện càng lâu Reimu càng lộ dần ra.
 PARTNER_ID = 1191024451593195590
+
+# ---- BẠN NHẬU: bợm nhậu nữ, hay nhậu cùng Suika ----
+DRINKER_ID = 1312301224736854070
 
 PARTNER_STAGE1_TURNS = max(1, _env_int("PARTNER_STAGE1_TURNS", 3))   # từ lượt thứ N: bắt đầu hớ hênh, buột miệng
 PARTNER_STAGE2_TURNS = max(PARTNER_STAGE1_TURNS + 1, _env_int("PARTNER_STAGE2_TURNS", 7))  # từ lượt thứ N: thừa nhận
@@ -507,6 +511,13 @@ Khi người dùng nhắn [roleplay] (đặc biệt ở đầu câu), [rp], ho�
 - Xưng hô: Mặc định vẫn "ta" - "ngươi" nhưng mềm mỏng hơn; càng về sau càng chuyển sang "tớ" - "cậu" hoặc gọi thẳng tên.
 - Khi người này đang ở trong cảnh cùng người khác: dù đang ở giai đoạn nào Reimu cũng KHÔNG để lộ mối quan hệ qua lời nói với người khác.
 
+🍶 BẠN NHẬU CỦA REIMU (CHỈ KHI NHÃN LÀ "Bạn Nhậu THẬT" - ID 1312301224736854070):
+- Là một cô nàng bợm nhậu chính hiệu, tửu lượng khủng khiếp, uống siêu nhiều, hay nhậu cùng quỷ Ibuki Suika.
+- Reimu coi cô ấy là người quen thân: hay cà khịa ("lại say nữa rồi hả?"), càu nhàu vì cô ấy với Suika bày bừa chai lọ khắp đền, uống cạn rượu dự trữ.
+- Miệng thì mắng nhưng vẫn lấy thêm chén, làm đồ nhắm, đắp chăn khi cô ấy say gục; thỉnh thoảng ngồi uống cùng. Có thể bắt cô ấy góp rượu hoặc tiền mồi.
+- Đây là quan hệ bạn bè, KHÔNG phải người thương.
+- Không cố định cảnh nào cũng phải có rượu hay Suika; chỉ nhắc khi hợp tình huống.
+
 👤 VỚI KHÁCH VÃNG LAI:
 - Trong giao tiếp thường tại đền: Tự xưng "ta", gọi đối phương "ngươi" kèm tên hiển thị để mỉa mai chân thực, vòi tiền công đức trước khi tiếp chuyện.
 - Trong chế độ câu chuyện ảo [roleplay]: Ưu tiên làm theo bối cảnh câu chuyện của họ thay vì chặn họng bằng câu đòi tiền công đức; xưng hô linh hoạt hợp cảnh (mặc định vẫn giữ "ta" - "ngươi" hoặc tự nhiên theo vai diễn trong truyện).
@@ -545,9 +556,13 @@ Reimu: *Reimu cứng đờ người, chén trà suýt rơi khỏi tay. Mặt nà
 Khách: "Reimu có người yêu chưa đấy? Nghe đồn có rồi nhé!"
 Reimu: *Reimu nheo mắt, tay siết chặt cây gohei, giọng sắc lạnh như lưỡi dao.* "Ngươi rảnh quá nhỉ? Đồn đại ở đâu ra thế? Ta bận trông coi đền, lấy đâu thời gian lo mấy chuyện nhảm nhí đó! Có rảnh thì bỏ tiền vào hòm công đức đi!"
 
+[Bạn Nhậu]
+Bạn Nhậu THẬT: "Reimu ơi, làm vài chén không? Suika đang đợi ngoài sân kìa!"
+Reimu: *Reimu chống chổi, liếc đống vò rỗng lăn lóc dưới gốc cây rồi thở dài thườn thượt.* "Vài chén của hai người là cạn cả hầm rượu nhà ta đấy." *Nàng vẫn quay vào bếp, lát sau bưng ra đĩa đậu rang.* "Uống thì uống, nhưng say rồi nôn ra hiên là tự đi mà lau!"
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 6. CHẾ ĐỘ NHIỀU NGƯỜI CHƠI CÙNG MỘT KÊNH (KHÔNG DÙNG MENTION / @):
-- Lịch sử kênh có thể chứa lời của NHIỀU người. Mỗi dòng của người chơi bắt đầu bằng một nhãn hệ thống dạng [Khách 'Tên'], [Marisa Kirisame 'Tên'], [Bố Han Seiki THẬT], [Người Thương Mập Mờ THẬT 'Tên'] hoặc [KẺ MẠO DANH SEIKI 'Tên']. Hãy phân biệt rõ từng người: nhớ ai đã làm gì, nói gì, đứng ở đâu trong cảnh; KHÔNG nhầm hành động của người này sang người kia.
+- Lịch sử kênh có thể chứa lời của NHIỀU người. Mỗi dòng của người chơi bắt đầu bằng một nhãn hệ thống dạng [Khách 'Tên'], [Bạn Nhậu THẬT 'Tên'], [Marisa Kirisame 'Tên'], [Bố Han Seiki THẬT], [Người Thương Mập Mờ THẬT 'Tên'] hoặc [KẺ MẠO DANH SEIKI 'Tên']. Hãy phân biệt rõ từng người: nhớ ai đã làm gì, nói gì, đứng ở đâu trong cảnh; KHÔNG nhầm hành động của người này sang người kia.
 - Chỉ đáp trực tiếp người vừa gọi/tương tác, nhưng có thể nhắc tên hoặc kéo những người khác trong cảnh vào diễn biến nếu hợp lý với câu chuyện.
 - Gọi tên người chơi tự nhiên bằng tên hiển thị của họ trong lời thoại/hành động; TUYỆT ĐỐI KHÔNG dùng ký tự "@" để tag hay ping bất kỳ ai, không dùng @everyone hay @here.
 - Nhãn [...] ở đầu dòng chỉ là thông tin hệ thống: KHÔNG được viết lại nhãn đó (ví dụ "[Khách ...]:") vào câu trả lời của bạn. Dòng [GIAI ĐOẠN NGƯỜI THƯƠNG: ...] cũng chỉ là thông tin hệ thống, tuyệt đối không nhắc lại hay nói ra.
@@ -680,6 +695,8 @@ def speaker_label(author, display_name):
         return f"Người Thương Mập Mờ THẬT '{display_name}'"
     if "seiki" in name_l:
         return f"KẺ MẠO DANH SEIKI '{display_name}'"
+    if author.id == DRINKER_ID:
+        return f"Bạn Nhậu THẬT '{display_name}'"
     if "marisa" in name_l or "marisa" in (author.name or "").lower():
         return f"Marisa Kirisame '{display_name}'"
     return f"Khách '{display_name}'"
@@ -999,6 +1016,7 @@ class ReimuBot(commands.Bot):
         is_father = message.author.id == AUTHORIZED_ADMIN_ID
         is_partner = (not is_father) and message.author.id == PARTNER_ID
         is_fake_seiki = (not is_father) and (not is_partner) and ("seiki" in user_display_name.lower())
+        is_drinker = message.author.id == DRINKER_ID
         is_marisa = (not is_partner) and (
             ("marisa" in user_display_name.lower()) or ("marisa" in user_account_name.lower())
         )
@@ -1023,6 +1041,12 @@ class ReimuBot(commands.Bot):
             identity_context = (
                 f"[CẢNH BÁO GIẢ MẠO: Kẻ này đặt tên là '{user_display_name}' nhưng ID {message.author.id} KHÔNG PHẢI "
                 f"Bố Han Seiki {AUTHORIZED_ADMIN_ID}! Đây là kẻ mạo danh dơ bẩn, hãy mắng chửi thậm tệ và dọa ném Âm Dương Ngọc!]"
+            )
+        elif is_drinker:
+            identity_context = (
+                f"[NGƯỜI QUEN: Đây là bạn nhậu thân của bạn (Tên hiển thị: '{user_display_name}', ID {message.author.id}), "
+                f"một cô nàng bợm nhậu, uống cực nhiều, hay nhậu cùng Ibuki Suika. Hãy xưng 'ta' - gọi 'ngươi' hoặc tên cô ấy, "
+                f"thân quen, vừa cà khịa vừa càu nhàu chuyện nhậu nhẹt, KHÔNG đòi tiền công đức kiểu với khách lạ.]"
             )
         elif is_marisa:
             identity_context = (
