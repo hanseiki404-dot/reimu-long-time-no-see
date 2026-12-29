@@ -97,8 +97,8 @@ PIECE_NAMES_VI = {
     chess.KING: "Vua",
 }
 
-PIECE_EMOJI = {
-    chess.PAWN: "♟️",
+PIECE_SYMBOL = {
+    chess.PAWN: "♟",
     chess.KNIGHT: "♞",
     chess.BISHOP: "♝",
     chess.ROOK: "♜",
@@ -1626,6 +1626,19 @@ class MoveInputModal(discord.ui.Modal, title="⌨️ Nhập nước đi cờ vua
         await interaction.response.defer()
         await self.cog.process_player_move(self.game, mv, interaction)
 
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception
+    ) -> None:
+        print(f"❌ [CHESS MODAL ERROR] {type(error).__name__}: {error}", flush=True)
+        try:
+            msg = f"❌ Đã xảy ra lỗi khi xử lý nước đi: `{type(error).__name__}`"
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except Exception:
+            pass
+
 
 class PieceSelect(discord.ui.Select):
     """Menu 1: Chọn quân cờ muốn di chuyển (tối đa 16 quân -> luôn <= 25 options)."""
@@ -1667,9 +1680,8 @@ class PieceSelect(discord.ui.Select):
             cnt = len(moves_by_from[sq])
             options.append(
                 discord.SelectOption(
-                    label=f"{PIECE_NAMES_VI[piece.piece_type]} ở {sq_name.upper()} ({cnt} nước)",
+                    label=f"{PIECE_SYMBOL[piece.piece_type]} {PIECE_NAMES_VI[piece.piece_type]} ở {sq_name.upper()} ({cnt} nước)"[:100],
                     value=str(sq),
-                    emoji=PIECE_EMOJI[piece.piece_type],
                     default=(game.selected_square == sq),
                 )
             )
@@ -1993,6 +2005,22 @@ class ChessGameView(discord.ui.View):
             return
         await interaction.response.defer()
         await self.cog.resign_game(self.game, interaction)
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction,
+        error: Exception,
+        item: discord.ui.Item,
+    ) -> None:
+        print(f"❌ [CHESS VIEW ERROR] {type(error).__name__}: {error}", flush=True)
+        try:
+            msg = f"❌ Lỗi tương tác bàn cờ: `{type(error).__name__}`"
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except Exception:
+            pass
 
 
 # ==============================================================================
@@ -2609,8 +2637,12 @@ class ChessCog(commands.Cog, name="ChessCog"):
                     allowed_mentions=SAFE_MENTIONS,
                 )
                 return
-            except discord.HTTPException:
-                # Không đủ quyền tạo thread -> tự động rơi về gửi trực tiếp tại kênh
+            except discord.HTTPException as e:
+                print(
+                    f"⚠️ [CHESS THREAD FALLBACK] HTTP {e.status}: {e}",
+                    flush=True,
+                )
+                # Không đủ quyền tạo/gửi trong thread -> tự động rơi về gửi trực tiếp tại kênh
                 if game.thread_id is not None:
                     self.active_thread_ids.discard(game.thread_id)
                     game.thread_id = None
@@ -2663,6 +2695,28 @@ class ChessCog(commands.Cog, name="ChessCog"):
             "🏳️ Đã đóng ván cờ đang dang dở của bạn và giải phóng bộ nhớ.",
             ephemeral=True,
         )
+
+    async def cog_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: app_commands.AppCommandError,
+    ) -> None:
+        orig = getattr(error, "original", error)
+        print(
+            f"❌ [CHESS SLASH ERROR] {type(orig).__name__}: {orig}",
+            flush=True,
+        )
+        try:
+            msg = (
+                f"❌ Không thể thực hiện lệnh cờ vua (`{type(orig).__name__}`). "
+                "Kiểm tra quyền gửi tin nhắn / đính kèm ảnh của bot trong kênh nhé!"
+            )
+            if interaction.response.is_done():
+                await interaction.followup.send(msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(msg, ephemeral=True)
+        except Exception:
+            pass
 
 
 async def setup(bot: commands.Bot) -> None:
