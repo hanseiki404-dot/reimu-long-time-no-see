@@ -849,6 +849,11 @@ class ReimuBot(commands.Bot):
             except discord.HTTPException as e:
                 handle_discord_http_error(e)
 
+        try:
+            await self.load_extension("cogs.chess_game")
+        except Exception as e:
+            print(f"⚠️ [CHESS] Không thể nạp cogs.chess_game: {e}", flush=True)
+
         if SYNC_COMMANDS and not self._synced and not is_discord_blocked():
             try:
                 synced = await self.tree.sync()
@@ -883,6 +888,10 @@ class ReimuBot(commands.Bot):
     async def on_message(self, message: discord.Message):
         # ---- KHOÁ DM: bỏ qua mọi tin nhắn không nằm trong server (không tốn token, không phản hồi) ----
         if message.guild is None:
+            return
+        # ---- CHỐT CHẶN CỜ VUA: bỏ qua mọi reply vào bàn cờ (kể cả có tag bot) và tin trong thread cờ ----
+        chess_cog = self.get_cog("ChessCog")
+        if chess_cog is not None and chess_cog.should_ignore_message(message):
             return
         try:
             await self.handle_reimu_message(message)
