@@ -750,6 +750,10 @@ class ReimuBot(commands.Bot):
             allowed_mentions=SAFE_MENTIONS,
         )
         self._synced = False
+        self.ask_gemini_fn = ask_gemini
+        self.is_discord_blocked_fn = is_discord_blocked
+        self.handle_http_error_fn = handle_discord_http_error
+        self.authorized_admin_id = AUTHORIZED_ADMIN_ID
 
     async def setup_hook(self):
         @self.tree.command(name="wiki", description="Tra cứu nhân vật Touhou cùng lời bình của Reimu")
@@ -853,6 +857,11 @@ class ReimuBot(commands.Bot):
             await self.load_extension("cogs.chess_game")
         except Exception as e:
             print(f"⚠️ [CHESS] Không thể nạp cogs.chess_game: {e}", flush=True)
+
+        try:
+            await self.load_extension("cogs.media_vision")
+        except Exception as e:
+            print(f"⚠️ [MEDIA] Không thể nạp cogs.media_vision: {e}", flush=True)
 
         if SYNC_COMMANDS and not self._synced and not is_discord_blocked():
             try:
@@ -1005,8 +1014,18 @@ class ReimuBot(commands.Bot):
         if is_rp_tagged or rp_session_alive:
             channel_rp_active[channel_id] = now
 
+        media_cog = self.get_cog("MediaVisionCog")
+        extracted_media = []
+        if media_cog is not None:
+            try:
+                extracted_media = await media_cog.extract_vision_media(message)
+            except Exception as e:
+                print(f"⚠️ [VISION] Lỗi đọc media: {e}", flush=True)
+
         if not story_content:
-            if is_rp_tagged:
+            if extracted_media:
+                story_content = "*Người này vừa gửi hình ảnh/GIF cho Reimu xem.*"
+            elif is_rp_tagged:
                 story_content = "(Người chơi vừa mở chế độ [roleplay] nhưng chưa viết bối cảnh. Hãy mời họ bắt đầu câu chuyện ảo theo cách đanh đá nhưng sẵn sàng nhập cuộc của Reimu.)"
             else:
                 story_content = "*Người này gọi tên Reimu nhưng không nói gì thêm.*"
@@ -1015,12 +1034,17 @@ class ReimuBot(commands.Bot):
         channel_last_active[channel_id] = now
 
         log_tag = f"{label} | ROLEPLAY" if is_rp_tagged else label
+        media_log_suffix = (
+            f" [{', '.join(m.caption_hint for m in extracted_media)}]"
+            if extracted_media
+            else ""
+        )
         add_log_entry(
             channel_id,
             "user",
             message.author.id,
             user_display_name,
-            f"[{log_tag}]: {story_content}",
+            f"[{log_tag}]: {story_content}{media_log_suffix}",
             mid=message.id,
         )
 
@@ -1131,6 +1155,16 @@ class ReimuBot(commands.Bot):
             else:
                 contents.append({"role": "user", "parts": [{"text": prompt_with_context}]})
 
+            # Gắn hình ảnh / lưới khung hình GIF vào lượt hiện tại cho Gemini Vision
+            if extracted_media and media_cog is not None:
+                vision_parts, vision_note = media_cog.build_vision_parts(extracted_media)
+                if vision_parts:
+                    last_text = contents[-1]["parts"][0]["text"] + vision_note
+                    contents[-1] = types.Content(
+                        role="user",
+                        parts=[types.Part.from_text(text=last_text), *vision_parts],
+                    )
+
             rp_temp = 0.92 if in_rp_mode else 0.85
             async with SafeTyping(message.channel):
                 try:
@@ -1149,6 +1183,12 @@ class ReimuBot(commands.Bot):
                     channel_rp_active[channel_id] = time.time()
 
         await safe_reply(message, reply_text)
+
+        if ok and media_cog is not None:
+            try:
+                await media_cog.after_reimu_reply(message, reply_text, extracted_media)
+            except Exception as e:
+                print(f"⚠️ [GIF] Lỗi sau phản hồi: {e}", flush=True)
 
 
 # ==============================================================================
